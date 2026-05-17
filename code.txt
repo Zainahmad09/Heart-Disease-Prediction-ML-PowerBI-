@@ -1,0 +1,109 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import (confusion_matrix, classification_report,
+                             roc_curve, auc, precision_recall_curve)
+from sklearn.preprocessing import LabelEncoder
+from sklearn.impute import SimpleImputer
+
+# ── PREP ──
+df = dataset.copy()
+df.columns = df.columns.str.strip()
+
+col_map = {
+    'Gender': 'sex',
+    'Chest Pain Type': 'cp',
+    'Blood Pressure': 'trestbps',
+    'Fasting Blood Sugar': 'fbs',
+    'Resting ECG': 'restecg',
+    'Max Heart Rate': 'thalach',
+    'Exercise Angina': 'exang',
+    'ST Depression': 'oldpeak',
+    'Heart Disease': 'target',
+}
+df.rename(columns=col_map, inplace=True)
+
+# ── DROP LEAKAGE COLUMNS ──
+leakage_cols = [
+    'Disease Flag', 'Disease Pct', 'Risk Score', 'Risk Score Pct',
+    'Risk Level', 'Risk Score Pct', 'Age Group', 'Age Group Sort',
+    'Gender Label', 'Heart Disease Label', 'Chest Pain Label',
+    'Patient ID'
+]
+df.drop(columns=[c for c in leakage_cols if c in df.columns], inplace=True)
+
+# Binarize target
+df['target'] = pd.to_numeric(df['target'], errors='coerce').fillna(0).astype(int)
+df['target'] = (df['target'] > 0).astype(int)
+
+# Encode categoricals
+for c in df.columns:
+    if df[c].dtype == 'object':
+        df[c] = LabelEncoder().fit_transform(df[c].astype(str))
+
+X = df.drop(columns=['target'])
+y = df['target']
+
+# Impute
+imp = SimpleImputer(strategy='mean')
+X = pd.DataFrame(imp.fit_transform(X), columns=X.columns)
+
+# Split
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42)
+
+# ── MODEL ──
+model = LogisticRegression(max_iter=4)
+model.fit(X_train, y_train)
+
+y_pred = model.predict(X_test)
+y_prob = model.predict_proba(X_test)[:, 1]
+
+# ── METRICS ──
+cm = confusion_matrix(y_test, y_pred)
+report = classification_report(y_test, y_pred, output_dict=True)
+
+fpr, tpr, _ = roc_curve(y_test, y_prob)
+roc_auc = auc(fpr, tpr)
+
+prec, rec, _ = precision_recall_curve(y_test, y_prob)
+
+# ── PLOTS ──
+fig, axs = plt.subplots(2, 2, figsize=(12, 10))
+
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axs[0, 0])
+axs[0, 0].set_title('Confusion Matrix')
+axs[0, 0].set_xlabel('Predicted')
+axs[0, 0].set_ylabel('Actual')
+
+axs[0, 1].plot(fpr, tpr, color='darkorange', label=f'AUC = {roc_auc:.2f}')
+axs[0, 1].plot([0, 1], [0, 1], 'k--')
+axs[0, 1].set_title('ROC Curve')
+axs[0, 1].set_xlabel('FPR')
+axs[0, 1].set_ylabel('TPR')
+axs[0, 1].legend()
+
+axs[1, 0].plot(rec, prec, color='steelblue')
+axs[1, 0].set_title('Precision-Recall Curve')
+axs[1, 0].set_xlabel('Recall')
+axs[1, 0].set_ylabel('Precision')
+
+metrics = ['Accuracy', 'Precision', 'Recall', 'F1']
+values = [
+    report['accuracy'],
+    report['1']['precision'],
+    report['1']['recall'],
+    report['1']['f1-score']
+]
+axs[1, 1].barh(metrics, values, color='steelblue')
+axs[1, 1].set_xlim(0, 1)
+for i, v in enumerate(values):
+    axs[1, 1].text(v + 0.01, i, f'{v:.2f}', va='center')
+axs[1, 1].set_title('Model Metrics')
+
+plt.tight_layout()
+plt.show()
